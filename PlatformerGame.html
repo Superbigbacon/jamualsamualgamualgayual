@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Science and Industry Run!</title>
+
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+
+body{
+    overflow:hidden;
+    background:#5ecbff;
+    font-family:monospace;
+}
+
+canvas{
+    display:block;
+    image-rendering:pixelated;
+}
+
+#menu,#gameOver,#win{
+    position:absolute;
+    inset:0;
+    display:flex;
+    justify-content:center;
+    align-items:center;
+    flex-direction:column;
+    background:rgba(0,0,0,0.75);
+    color:white;
+    z-index:5;
+}
+
+button{
+    margin-top:20px;
+    padding:15px 40px;
+    font-size:24px;
+    border:none;
+    border-radius:10px;
+    background:#ffd93d;
+    cursor:pointer;
+    font-family:monospace;
+    font-weight:bold;
+}
+
+h1{
+    font-size:64px;
+    text-shadow:4px 4px black;
+}
+
+.hidden{display:none!important;}
+</style>
+</head>
+
+<body>
+
+<div id="menu">
+<h1>SCIENCE AND INDUSTRY RUN</h1>
+<button onclick="startGame()">START GAME</button>
+</div>
+
+<div id="gameOver" class="hidden">
+<h1>GAME OVER</h1>
+<button onclick="location.reload()">RESTART</button>
+</div>
+
+<div id="win" class="hidden">
+<h1>YOU WIN</h1>
+<button onclick="location.reload()">PLAY AGAIN</button>
+</div>
+
+<canvas id="game"></canvas>
+
+<script>
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+canvas.width=innerWidth;
+canvas.height=innerHeight;
+
+// AUDIO
+const audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+function beep(f,d){
+const o=audioCtx.createOscillator();
+const g=audioCtx.createGain();
+o.connect(g);g.connect(audioCtx.destination);
+o.type="square";
+o.frequency.value=f;
+g.gain.value=0.04;
+o.start();
+o.stop(audioCtx.currentTime+d);
+}
+
+// STATE
+let started=false;
+let gameEnded=false;
+let cameraX=0;
+let score=0;
+let shake=0;
+
+// INPUT
+const keys={};
+addEventListener("keydown",e=>keys[e.key.toLowerCase()]=true);
+addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+
+// PLAYER
+const player={
+x:100,y:300,
+w:42,h:52,
+vx:0,vy:0,
+speed:0.7,
+maxSpeed:7,
+jump:16,
+jumpCount:0,
+jumpHeld:false,
+shield:false,
+buyHeld:false
+};
+
+const gravity=0.8;
+const friction=0.85;
+
+// SHIELD
+let shieldCost=10;
+
+// WORLD
+
+const platforms=[];
+let px=0;
+
+for(let i=0;i<30;i++){
+let w=650+Math.random()*250;
+platforms.push({x:px,y:650,w,h:80});
+px+=w+200+Math.random()*150;
+}
+
+for(let i=0;i<35;i++){
+platforms.push({
+x:600+i*450,
+y:200+Math.random()*350,
+w:200,h:40
+});
+}
+
+// spikes
+const spikes=[];
+for(let i=0;i<20;i++){
+spikes.push({x:1500+i*1100,y:620,w:150,h:30});
+}
+
+// coins
+const coins=[];
+for(let i=0;i<200;i++){
+coins.push({
+x:300+i*140,
+y:150+Math.random()*400,
+collected:false
+});
+}
+
+// enemies
+const enemies=[];
+for(let i=0;i<25;i++){
+enemies.push({
+x:900+i*700,
+y:610,
+w:40,h:40,
+dir:Math.random()>0.5?1:-1,
+speed:2+Math.random(),
+min:700+i*700,
+max:1100+i*700
+});
+}
+
+// flying enemies
+const flying=[];
+for(let i=0;i<18;i++){
+flying.push({
+x:1200+i*900,
+baseY:250+Math.random()*250,
+y:0,
+w:35,h:35,
+dir:Math.random()>0.5?1:-1,
+speed:2+Math.random(),
+amp:40+Math.random()*40,
+phase:Math.random()*Math.PI*2
+});
+}
+
+// clouds
+const clouds=[];
+for(let i=0;i<40;i++){
+clouds.push({
+x:Math.random()*30000,
+y:Math.random()*250,
+size:60+Math.random()*100
+});
+}
+
+const flag={x:24000,y:450,w:20,h:200};
+
+// START
+function startGame(){
+started=true;
+document.getElementById("menu").classList.add("hidden");
+audioCtx.resume();
+}
+
+// COLLISION
+function hit(a,b){
+return a.x<b.x+b.w &&
+a.x+a.w>b.x &&
+a.y<b.y+b.h &&
+a.y+a.h>b.y;
+}
+
+// GAME OVER
+function gameOver(){
+if(gameEnded)return;
+gameEnded=true;
+shake=25;
+beep(80,0.5);
+setTimeout(()=>{
+document.getElementById("gameOver").classList.remove("hidden");
+},500);
+}
+
+// SHIELD BUY
+function buyShield(){
+if(score>=shieldCost&&!player.shield){
+score-=shieldCost;
+player.shield=true;
+shieldCost=Math.floor(shieldCost*1.7+5);
+beep(900,0.2);
+}
+}
+
+// UPDATE
+function update(){
+
+// movement
+if(keys["a"]||keys["arrowleft"]){
+player.vx-=player.speed;
+}
+if(keys["d"]||keys["arrowright"]){
+player.vx+=player.speed;
+}
+
+player.vx*=friction;
+if(player.vx>player.maxSpeed)player.vx=player.maxSpeed;
+if(player.vx<-player.maxSpeed)player.vx=-player.maxSpeed;
+
+// double jump
+if((keys[" "]||keys["w"]||keys["arrowup"])&&!player.jumpHeld){
+if(player.jumpCount<2){
+player.vy=-player.jump;
+player.jumpCount++;
+beep(300+player.jumpCount*100,0.1);
+}
+player.jumpHeld=true;
+}
+if(!(keys[" "]||keys["w"]||keys["arrowup"]))player.jumpHeld=false;
+
+// physics
+player.vy+=gravity;
+player.x+=player.vx;
+player.y+=player.vy;
+
+// platforms
+for(const p of platforms){
+if(hit(player,p)){
+if(player.vy>0 && player.y+player.h-player.vy<=p.y){
+player.y=p.y-player.h;
+player.vy=0;
+player.jumpCount=0;
+}
+}
+}
+
+// spikes
+for(const s of spikes){
+if(hit(player,s)){
+if(player.shield){
+player.shield=false;
+player.vy=-12;
+}else gameOver();
+}
+}
+
+// enemies
+for(const e of enemies){
+e.x+=e.speed*e.dir;
+if(e.x<e.min||e.x>e.max)e.dir*=-1;
+if(hit(player,e)){
+if(player.shield)player.shield=false;
+else gameOver();
+}
+}
+
+// flying enemies
+for(const f of flying){
+f.x+=f.speed*f.dir;
+f.phase+=0.05;
+f.y=f.baseY+Math.sin(f.phase)*f.amp;
+if(f.x<0||f.x>26000)f.dir*=-1;
+
+if(hit(player,f)){
+if(player.shield)player.shield=false;
+else gameOver();
+}
+}
+
+// coins
+for(const c of coins){
+if(c.collected)continue;
+if(player.x<c.x+20&&player.x+player.w>c.x&&player.y<c.y+20&&player.y+player.h>c.y){
+c.collected=true;
+score++;
+}
+}
+
+// shield buy
+if(keys["e"]&&!player.buyHeld){
+buyShield();
+player.buyHeld=true;
+}
+if(!keys["e"])player.buyHeld=false;
+
+// CAMERA
+cameraX=player.x-innerWidth/2;
+if(cameraX<0)cameraX=0;
+
+// ================= FIXED WATER / VOID DEATH =================
+if(player.y>canvas.height+250){
+if(player.shield){
+player.shield=false;
+player.y=200;
+player.vy=0;
+shake=10;
+beep(500,0.2);
+}else{
+gameOver();
+}
+}
+
+// WIN
+if(hit(player,flag)){
+gameEnded=true;
+document.getElementById("win").classList.remove("hidden");
+}
+}
+
+// DRAW
+function draw(){
+
+ctx.clearRect(0,0,canvas.width,canvas.height);
+
+ctx.save();
+
+if(shake){
+ctx.translate(Math.random()*10-5,Math.random()*10-5);
+shake--;
+}
+
+// sky
+ctx.fillStyle="#5ecbff";
+ctx.fillRect(0,0,canvas.width,canvas.height);
+
+// hills
+ctx.fillStyle="#58b65c";
+for(let i=0;i<30;i++){
+let x=i*900-cameraX*0.3;
+ctx.beginPath();
+ctx.moveTo(x,650);
+ctx.lineTo(x+300,250);
+ctx.lineTo(x+600,650);
+ctx.fill();
+}
+
+// clouds
+ctx.fillStyle="white";
+for(const c of clouds){
+let x=c.x-cameraX*0.2;
+ctx.beginPath();
+ctx.arc(x,c.y,c.size/2,0,Math.PI*2);
+ctx.arc(x+40,c.y+10,c.size/3,0,Math.PI*2);
+ctx.arc(x-40,c.y+10,c.size/3,0,Math.PI*2);
+ctx.fill();
+}
+
+// platforms
+for(const p of platforms){
+ctx.fillStyle="#8b5a2b";
+ctx.fillRect(p.x-cameraX,p.y,p.w,p.h);
+ctx.fillStyle="#42c44a";
+ctx.fillRect(p.x-cameraX,p.y,p.w,10);
+}
+
+// spikes
+ctx.fillStyle="#ff1a1a";
+for(const s of spikes){
+for(let i=0;i<s.w;i+=20){
+ctx.beginPath();
+ctx.moveTo(s.x-cameraX+i,s.y+s.h);
+ctx.lineTo(s.x-cameraX+i+10,s.y);
+ctx.lineTo(s.x-cameraX+i+20,s.y+s.h);
+ctx.fill();
+}
+}
+
+// coins
+ctx.fillStyle="gold";
+for(const c of coins){
+if(!c.collected){
+ctx.beginPath();
+ctx.arc(c.x-cameraX,c.y,10,0,Math.PI*2);
+ctx.fill();
+}
+}
+
+// enemies
+ctx.fillStyle="#7d2ae8";
+for(const e of enemies){
+ctx.fillRect(e.x-cameraX,e.y,e.w,e.h);
+}
+
+// flying enemies
+ctx.fillStyle="#ff66cc";
+for(const f of flying){
+ctx.beginPath();
+ctx.arc(f.x-cameraX,f.y,18,0,Math.PI*2);
+ctx.fill();
+}
+
+// player
+ctx.fillStyle="#ff3a3a";
+ctx.fillRect(player.x-cameraX,player.y,player.w,player.h);
+
+// shield
+if(player.shield){
+ctx.strokeStyle="#00ffff";
+ctx.lineWidth=4;
+ctx.beginPath();
+ctx.arc(player.x-cameraX+20,player.y+25,40,0,Math.PI*2);
+ctx.stroke();
+}
+
+// flag
+ctx.fillStyle="#ccc";
+ctx.fillRect(flag.x-cameraX,flag.y,flag.w,flag.h);
+ctx.fillStyle="red";
+ctx.fillRect(flag.x-cameraX+20,flag.y,80,40);
+
+// UI
+ctx.fillStyle="white";
+ctx.font="22px monospace";
+ctx.fillText("COINS: "+score,20,40);
+ctx.fillText("SHIELD COST: "+shieldCost,20,70);
+
+ctx.restore();
+}
+
+// LOOP
+function loop(){
+if(started&&!gameEnded)update();
+draw();
+requestAnimationFrame(loop);
+}
+loop();
+
+</script>
+</body>
+</html>
